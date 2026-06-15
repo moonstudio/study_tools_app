@@ -51,8 +51,8 @@ class _MistakeNotebookPageState extends State<MistakeNotebookPage> {
       _items = loaded;
       _isLoading = false;
       _statusText = loaded.isEmpty
-          ? '????????????????'
-          : '?????${loaded.length} ??????????';
+          ? '当前还没有错题记录。'
+          : '已整理 ${loaded.length} 条错题记录。';
     });
   }
 
@@ -192,7 +192,7 @@ class _MistakeNotebookPageState extends State<MistakeNotebookPage> {
 
     setState(() {
       _isExporting = true;
-      _statusText = '?????? PDF ??????????????...';
+      _statusText = '正在生成 PDF 并打开系统分享面板...';
     });
 
     try {
@@ -212,7 +212,7 @@ class _MistakeNotebookPageState extends State<MistakeNotebookPage> {
         return;
       }
       setState(() {
-        _statusText = '??????????????????????????????????';
+        _statusText = '已打开系统分享面板，可选择微信、邮件等应用。';
         _isExporting = false;
       });
     } on PlatformException catch (error) {
@@ -228,7 +228,7 @@ class _MistakeNotebookPageState extends State<MistakeNotebookPage> {
         return;
       }
       setState(() {
-        _statusText = '??? PDF ?????error';
+        _statusText = '分享 PDF 失败：$error';
         _isExporting = false;
       });
     }

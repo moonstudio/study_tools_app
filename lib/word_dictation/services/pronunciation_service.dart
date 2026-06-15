@@ -1,13 +1,16 @@
 import 'dart:convert';
 
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 
 class PronunciationResult {
-  const PronunciationResult({required this.usedOnlineAudio});
+  const PronunciationResult({
+    required this.usedOnlineAudio,
+    required this.played,
+  });
 
   final bool usedOnlineAudio;
+  final bool played;
 }
 
 class PronunciationService {
@@ -15,83 +18,14 @@ class PronunciationService {
     : _client = client ?? http.Client(),
       _ownsClient = client == null;
 
-  final _tts = FlutterTts();
   final _audioPlayer = AudioPlayer();
   final http.Client _client;
   final bool _ownsClient;
   final _pronunciationCache = <String, String?>{};
 
-  bool maleVoiceApplied = false;
-
-  Future<void> configure({required double speechRate}) async {
-    await _tts.setLanguage('en-US');
-    await _tts.setSpeechRate(speechRate);
-    await _tts.setPitch(0.9);
-    await _tts.awaitSpeakCompletion(true);
-    await _tryUseMaleEnglishVoice();
-  }
-
-  Future<void> _tryUseMaleEnglishVoice() async {
-    try {
-      final voices = await _tts.getVoices;
-      if (voices is! List) {
-        return;
-      }
-
-      Map<String, String>? fallbackEnglishVoice;
-      Map<String, String>? maleEnglishVoice;
-
-      for (final item in voices) {
-        if (item is! Map) {
-          continue;
-        }
-
-        final name = '${item['name'] ?? ''}';
-        final locale = '${item['locale'] ?? item['language'] ?? ''}';
-        final searchable = '$name $locale'.toLowerCase();
-        final isEnglish =
-            searchable.contains('en-us') || searchable.contains('en_us');
-        if (!isEnglish) {
-          continue;
-        }
-
-        final voice = <String, String>{'name': name, 'locale': locale};
-        fallbackEnglishVoice ??= voice;
-
-        final looksMale =
-            searchable.contains('male') ||
-            searchable.contains('david') ||
-            searchable.contains('mark') ||
-            searchable.contains('daniel') ||
-            searchable.contains('guy') ||
-            searchable.contains('george') ||
-            searchable.contains('james');
-
-        if (looksMale) {
-          maleEnglishVoice = voice;
-          break;
-        }
-      }
-
-      final voice = maleEnglishVoice ?? fallbackEnglishVoice;
-      if (voice == null) {
-        return;
-      }
-
-      await _tts.setVoice(voice);
-      maleVoiceApplied = maleEnglishVoice != null;
-    } catch (_) {
-      maleVoiceApplied = false;
-    }
-  }
-
-  Future<PronunciationResult> speakWordOnce(
-    String word, {
-    required double speechRate,
-  }) async {
+  Future<PronunciationResult> speakWordOnce(String word) async {
     final audioUrl = await _getOnlinePronunciationUrl(word);
     await _audioPlayer.stop();
-    await _tts.stop();
 
     if (audioUrl != null) {
       try {
@@ -100,15 +34,13 @@ class PronunciationService {
         await _audioPlayer.processingStateStream.firstWhere(
           (state) => state == ProcessingState.completed,
         );
-        return const PronunciationResult(usedOnlineAudio: true);
+        return const PronunciationResult(usedOnlineAudio: true, played: true);
       } catch (_) {
-        // Fall back to local TTS when playback fails.
+        return const PronunciationResult(usedOnlineAudio: false, played: false);
       }
     }
 
-    await _tts.setSpeechRate(speechRate);
-    await _tts.speak(word);
-    return const PronunciationResult(usedOnlineAudio: false);
+    return const PronunciationResult(usedOnlineAudio: false, played: false);
   }
 
   Future<String?> _getOnlinePronunciationUrl(String word) async {
@@ -124,7 +56,7 @@ class PronunciationService {
       );
       final response = await _client
           .get(uri)
-          .timeout(const Duration(seconds: 6));
+          .timeout(const Duration(seconds: 3));
 
       if (response.statusCode != 200) {
         _pronunciationCache[normalizedWord] = null;
@@ -165,7 +97,7 @@ class PronunciationService {
         }
       }
     } catch (_) {
-      // Fall back to local TTS when online pronunciation is unavailable.
+      // Treat unavailable online pronunciation as unplayed.
     }
 
     _pronunciationCache[normalizedWord] = null;
@@ -174,12 +106,10 @@ class PronunciationService {
 
   Future<void> stop() async {
     await _audioPlayer.stop();
-    await _tts.stop();
   }
 
   Future<void> dispose() async {
     await _audioPlayer.dispose();
-    await _tts.stop();
     if (_ownsClient) {
       _client.close();
     }

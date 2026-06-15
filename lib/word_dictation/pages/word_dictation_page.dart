@@ -28,32 +28,15 @@ class _WordDictationPageState extends State<WordDictationPage> {
   List<String> _readQueue = [];
   ReadMode _readMode = ReadMode.ordered;
   String? _currentWord;
-  String _statusText = '选择或拍摄一张英语单词图片';
+  String _statusText = '拍照或选择单词图片';
   int _queuePosition = 0;
   int _intervalSeconds = 3;
   int _repeatCount = 1;
   bool _isBusy = false;
   bool _isReadingAll = false;
   bool _showCurrentWord = false;
-  bool _maleVoiceApplied = false;
   bool _lastPronunciationWasOnline = false;
-  double _speechRate = 0.42;
-
-  @override
-  void initState() {
-    super.initState();
-    _configureTts();
-  }
-
-  Future<void> _configureTts() async {
-    await _pronunciationService.configure(speechRate: _speechRate);
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _maleVoiceApplied = _pronunciationService.maleVoiceApplied;
-    });
-  }
+  bool _lastPronunciationPlayed = false;
 
   @override
   void dispose() {
@@ -207,24 +190,27 @@ class _WordDictationPageState extends State<WordDictationPage> {
     });
   }
 
-  Future<void> _speakWordOnce(String word) async {
-    final result = await _pronunciationService.speakWordOnce(
-      word,
-      speechRate: _speechRate,
-    );
+  Future<bool> _speakWordOnce(String word) async {
+    final result = await _pronunciationService.speakWordOnce(word);
     _lastPronunciationWasOnline = result.usedOnlineAudio;
+    _lastPronunciationPlayed = result.played;
+    return result.played;
   }
 
-  Future<void> _speakWordRepeated(String word) async {
+  Future<bool> _speakWordRepeated(String word) async {
     for (var i = 0; i < _repeatCount; i += 1) {
       if (!mounted) {
-        return;
+        return false;
       }
-      await _speakWordOnce(word);
+      final played = await _speakWordOnce(word);
+      if (!played) {
+        return false;
+      }
       if (i < _repeatCount - 1) {
         await Future<void>.delayed(const Duration(milliseconds: 650));
       }
     }
+    return true;
   }
 
   Future<void> _readNextWord() async {
@@ -267,6 +253,7 @@ class _WordDictationPageState extends State<WordDictationPage> {
       _isReadingAll = true;
       _refreshQueue();
     });
+    final unplayedWords = <String>[];
 
     try {
       for (var i = 0; i < _readQueue.length; i += 1) {
@@ -281,7 +268,10 @@ class _WordDictationPageState extends State<WordDictationPage> {
           _statusText = '正在朗读第 ${i + 1} / ${_readQueue.length} 个选中单词';
         });
 
-        await _speakWordRepeated(word);
+        final played = await _speakWordRepeated(word);
+        if (!played) {
+          unplayedWords.add(word);
+        }
         _updatePronunciationStatus(word);
 
         if (i < _readQueue.length - 1 && _isReadingAll) {
@@ -294,6 +284,9 @@ class _WordDictationPageState extends State<WordDictationPage> {
           _isReadingAll = false;
           _statusText = '选中单词朗读已结束';
         });
+        if (unplayedWords.isNotEmpty) {
+          await _showUnplayedWordsDialog(unplayedWords);
+        }
       }
     }
   }
@@ -303,10 +296,35 @@ class _WordDictationPageState extends State<WordDictationPage> {
       return;
     }
     setState(() {
-      _statusText = _lastPronunciationWasOnline
+      _statusText = !_lastPronunciationPlayed
+          ? word
+          : _lastPronunciationWasOnline
           ? '已播放 $word 的互联网读音'
-          : '未获取到 $word 的互联网读音，已用本机语音兜底';
+          : '未获取到 $word 的互联网读音';
     });
+  }
+
+  Future<void> _showUnplayedWordsDialog(List<String> words) async {
+    if (!mounted) {
+      return;
+    }
+
+    final uniqueWords = words.toSet().toList();
+    await showDialog<void>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('以下单词请家长朗读'),
+          content: SingleChildScrollView(child: Text(uniqueWords.join('\n'))),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> _stopReading() async {
@@ -449,17 +467,6 @@ class _WordDictationPageState extends State<WordDictationPage> {
               ],
             ),
             const SizedBox(height: 6),
-            Row(
-              children: [
-                const Icon(Icons.record_voice_over, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _maleVoiceApplied ? '本机兜底语音：英文男声' : '本机兜底语音：英文语音',
-                  ),
-                ),
-              ],
-            ),
             const SizedBox(height: 12),
             Row(
               children: [
@@ -565,24 +572,6 @@ class _WordDictationPageState extends State<WordDictationPage> {
                       : (value) => setState(
                           () => _repeatCount = value ?? _repeatCount,
                         ),
-                ),
-              ],
-            ),
-            Row(
-              children: [
-                const Icon(Icons.speed),
-                const SizedBox(width: 10),
-                const Text('兜底语速'),
-                Expanded(
-                  child: Slider(
-                    value: _speechRate,
-                    min: 0.25,
-                    max: 0.7,
-                    divisions: 9,
-                    onChanged: _isReadingAll
-                        ? null
-                        : (value) => setState(() => _speechRate = value),
-                  ),
                 ),
               ],
             ),
